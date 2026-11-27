@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CODAINI | Software, videojuegos y capacitación en Lima</title>
+<meta name="description" content="CODAINI: desarrollo de software y aplicaciones web, videojuegos, capacitación tecnológica y soporte técnico en Lima, Perú.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="nav" id="top">
+  <a class="logo" href="#top" aria-label="CODAINI inicio"><img class="logo-img" src="/static/logo.png" alt="" width="46" height="46"><span>CODAINI</span></a>
+  <button class="nav-toggle" id="navToggle" aria-label="Abrir menú" aria-expanded="false">☰</button>
+  <nav id="navLinks">
+    <a href="#servicios">Servicios</a>
+    <a href="#tarifas">Tarifas</a>
+    <a href="#capacitacion">Capacitación</a>
+    <a href="#nosotros">Nosotros</a>
+    <a href="#contacto" class="btn btn-sm">Contacto</a>
+  </nav>
+</header>
+
+<main>
+  <!-- HERO -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <p class="eyebrow">MYPE tecnológica · Lima, Perú</p>
+        <h1>Software y videojuegos con <span class="accent">identidad peruana</span>.</h1>
+        <p class="lead">Desarrollamos soluciones digitales, aplicaciones web y experiencias interactivas, y formamos a tu equipo para que las aproveche.</p>
+        <div class="cta">
+          <button class="btn" data-open-chat="agente1">Habla con nuestro asistente</button>
+          <a class="btn btn-ghost" href="#servicios">Ver servicios</a>
+        </div>
+        <ul class="stats">
+          <li><strong>2006</strong><span>inicio de actividades</span></li>
+          <li><strong>3</strong><span>líneas: software, juegos, formación</span></li>
+          <li><strong>2030</strong><span>meta: referente en Lima</span></li>
+        </ul>
+      </div>
+      <div class="hero-card" aria-hidden="true">
+        <div class="code">
+          <div class="dots"><i></i><i></i><i></i></div>
+<pre><span class="c">// codaini.config</span>
+<span class="k">const</span> equipo = {
+  software: [<span class="s">"web"</span>, <span class="s">"backend"</span>, <span class="s">"QA"</span>],
+  videojuegos: [<span class="s">"arte"</span>, <span class="s">"mecánicas"</span>],
+  formacion: [<span class="s">"abierta"</span>, <span class="s">"in-house"</span>]
+};
+<span class="k">export</span> <span class="k">default</span> innovar(equipo);</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SERVICIOS -->
+  <section class="section" id="servicios">
+    <div class="wrap">
+      <p class="eyebrow">Qué hacemos</p>
+      <h2>Servicios para empresas y comunidad</h2>
+      <div class="grid g3">
+        <article class="card"><span class="ico">🌐</span><h3>Software y aplicaciones web</h3><p>Landing pages, webs corporativas, sistemas a medida y apps móviles, con buenas prácticas y control de calidad.</p></article>
+        <article class="card"><span class="ico">🎮</span><h3>Videojuegos</h3><p>Programación de mecánicas, arte y animación. Desde prototipos jugables hasta juegos 2D y 3D indie.</p></article>
+        <article class="card"><span class="ico">🎓</span><h3>Capacitación tecnológica</h3><p>Cursos abiertos y programas in-house para empresas, presenciales en Lima o virtuales.</p></article>
+        <article class="card"><span class="ico">🛠️</span><h3>Soporte técnico</h3><p>Soporte remoto y presencial, mantenimiento preventivo de servidores y planes mensuales con SLA.</p></article>
+        <article class="card"><span class="ico">☁️</span><h3>Consultoría y arquitectura cloud</h3><p>Diseñamos la migración de tu infraestructura local hacia la nube de forma ordenada y segura.</p></article>
+        <article class="card"><span class="ico">📦</span><h3>Productos y servicios TI</h3><p>Licencias de software propio, hosting y dominio, e instalación de redes locales.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- TARIFAS -->
+  <section class="section alt" id="tarifas">
+    <div class="wrap">
+      <p class="eyebrow">Tarifas referenciales</p>
+      <h2>Proyectos cerrados y planes</h2>
+      <p class="muted">Valores en soles (PEN), referenciales. La cotización formal la emite el área de Ventas.</p>
+      <div class="grid g3">
+        <article class="price"><h3>Landing page básica</h3><p class="amount">S/ 800 – 1,200</p><p class="time">1 a 2 semanas</p></article>
+        <article class="price"><h3>Web corporativa <small>(hasta 5 secciones)</small></h3><p class="amount">S/ 1,500 – 2,500</p><p class="time">2 a 4 semanas</p></article>
+        <article class="price"><h3>Sistema web a medida <small>(módulo único)</small></h3><p class="amount">S/ 3,500 – 6,000</p><p class="time">1 a 2 meses</p></article>
+        <article class="price"><h3>App móvil básica</h3><p class="amount">S/ 5,000 – 8,000</p><p class="time">2 a 3 meses</p></article>
+        <article class="price"><h3>Videojuego 2D casual</h3><p class="amount">S/ 4,000 – 7,000</p><p class="time">1.5 a 2.5 meses</p></article>
+        <article class="price"><h3>Prototipo jugable (demo)</h3><p class="amount">S/ 2,500</p><p class="time">3 a 4 semanas</p></article>
+        <article class="price"><h3>Soporte básico <small>(10 horas)</small></h3><p class="amount">S/ 800 <small>/ mes</small></p><p class="time">Bolsa de horas</p></article>
+        <article class="price"><h3>Soporte avanzado <small>(20 horas + SLA)</small></h3><p class="amount">S/ 1,500 <small>/ mes</small></p><p class="time">Con SLA</p></article>
+        <article class="price"><h3>Hosting y dominio</h3><p class="amount">S/ 350 <small>/ año</small></p><p class="time">Paquete anual</p></article>
+      </div>
+      <div class="cta center"><button class="btn" data-open-chat="agente1">Consulta una cotización</button></div>
+    </div>
+  </section>
+
+  <!-- CAPACITACION -->
+  <section class="section" id="capacitacion">
+    <div class="wrap">
+      <p class="eyebrow">Aprende con nosotros</p>
+      <h2>Capacitaciones abiertas</h2>
+      <p class="muted">Precio por participante. Incluyen material digital y certificado. Presenciales (Lima) o virtuales.</p>
+      <div class="grid g3">
+        <article class="course"><h3>Ofimática básica</h3><p>20 horas · 1 mes</p><strong>S/ 250</strong></article>
+        <article class="course"><h3>Programación web PHP/MySQL</h3><p>40 horas · 2 meses</p><strong>S/ 450</strong></article>
+        <article class="course"><h3>Introducción a la IA</h3><p>12 horas · 3 semanas</p><strong>S/ 350</strong></article>
+        <article class="course"><h3>Videojuegos 2D</h3><p>30 horas · 1.5 meses</p><strong>S/ 400</strong></article>
+        <article class="course"><h3>Diseño UI/UX</h3><p>24 horas · 1 mes</p><strong>S/ 300</strong></article>
+        <article class="course corp"><h3>In-house para empresas</h3><p>Hasta 15 personas: S/ 2,500<br>Hasta 30 personas: S/ 4,000</p><strong>Por curso</strong></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- NOSOTROS -->
+  <section class="section alt" id="nosotros">
+    <div class="wrap">
+      <p class="eyebrow">Quiénes somos</p>
+      <h2>Tecnología con propósito</h2>
+      <div class="grid g2">
+        <article class="card"><h3>Misión</h3><p>Brindar transformación digital y entretenimiento mediante soluciones digitales innovadoras, comprometidos con el desarrollo integral de nuestra comunidad y del país.</p></article>
+        <article class="card"><h3>Visión 2030</h3><p>Ser el referente tecnológico de Lima Metropolitana, la MYPE líder en la convergencia de software de vanguardia y videojuegos de autor.</p></article>
+      </div>
+      <div class="grid g3 values">
+        <article class="value"><h3>Innovación colaborativa</h3><p>Programadores, artistas y estrategas creando juntos.</p></article>
+        <article class="value"><h3>Integridad y transparencia</h3><p>Seguridad legal y financiera en cada proyecto.</p></article>
+        <article class="value"><h3>Excelencia técnica (QA)</h3><p>Cada línea de código y cada animación cumple altos estándares.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONTACTO -->
+  <section class="section" id="contacto">
+    <div class="wrap contact">
+      <div>
+        <p class="eyebrow">Contacto</p>
+        <h2>Cuéntanos qué necesitas</h2>
+        <p class="lead">Nuestros asistentes responden al instante con información de CODAINI. Las cotizaciones formales y contratos los gestiona el área de Marketing – Growth y Ventas.</p>
+        <p class="muted">📍 Lima, Perú</p>
+      </div>
+      <div class="contact-actions">
+        <button class="btn" data-open-chat="agente1">💼 Asistente Comercial</button>
+        <button class="btn btn-ghost" data-open-chat="agente2">🛠️ Soporte Técnico</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap"><img class="foot-logo" src="/static/logo.png" alt="" width="28" height="28"><br>© 2026 CODAINI · Lima, Perú. Las respuestas de los asistentes son referenciales.</div>
+</footer>
+
+<!-- ======= WIDGET DE CHAT + AVATAR ======= -->
+<button class="fab" id="fab" aria-label="Abrir asistente">💬<span>Asistente</span></button>
+
+<aside class="chatbox" id="chatbox" aria-label="Asistentes CODAINI" hidden>
+  <div class="cb-head">
+    <div class="tabs" id="agentTabs">
+      <button class="tab active" data-agent="agente1" type="button">💼 Comercial</button>
+      <button class="tab" data-agent="agente2" type="button">🛠️ Soporte</button>
+    </div>
+    <button class="icon-btn" id="closeChat" aria-label="Cerrar">✕</button>
+  </div>
+
+  <div class="avatar-pane" id="avatarPane" hidden>
+    <div class="avatar-stage" id="avatarStage"><p id="avatarStatus">Iniciando avatar…</p></div>
+  </div>
+
+  <div class="cb-tools">
+    <button class="pill" id="avatarBtn" type="button">🧑‍💼 Activar avatar</button>
+    <button class="pill" id="muteBtn" type="button" hidden>🔊 Voz activada</button>
+    <button class="pill" id="stopBtn" type="button" hidden>⏹ Detener</button>
+    <button class="pill" id="resetBtn" type="button">↺ Nueva</button>
+  </div>
+
+  <div id="messages" class="messages" aria-live="polite"></div>
+  <div id="suggestions" class="suggestions"></div>
+
+  <form id="chatForm" class="composer" autocomplete="off">
+    <input id="message" type="text" placeholder="Escribe tu consulta..." maxlength="1000" required>
+    <button type="submit" id="sendBtn">Enviar</button>
+  </form>
+</aside>
+
+<script src="https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1.53.0/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

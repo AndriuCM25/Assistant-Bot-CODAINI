@@ -1,0 +1,6 @@
+flask
+flask-cors
+python-dotenv
+requests
+azure-ai-projects
+azure-identity
