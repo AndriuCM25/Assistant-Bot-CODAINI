@@ -1,5 +1,6 @@
-"""Prueba el backend con un Foundry simulado: conversaciones por agente, reinicio y function calling."""
+"""Prueba el backend con un Foundry simulado: historial SQLite por agente, recuperación y function calling."""
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 import app as backend  # noqa: E402
+import db  # noqa: E402
 
 
 class FakeOpenAI:
@@ -43,61 +45,96 @@ class FakeOpenAI:
         self.convs[conversation].append((agente, input))
         if isinstance(input, str) and self.pedir_funcion:
             self.pedir_funcion = False
-            call = SimpleNamespace(type="function_call", name="consultar_tarifas",
-                                   arguments=json.dumps({"texto": "landing"}), call_id="call_1")
+            call = SimpleNamespace(
+                type="function_call",
+                name="consultar_tarifas",
+                arguments=json.dumps({"texto": "landing"}),
+                call_id="call_1",
+            )
             return SimpleNamespace(output=[call], output_text="")
         if isinstance(input, list):
             salida = json.loads(input[0]["output"])
-            return SimpleNamespace(output=[], output_text=f"Landing desde S/ {int(salida['resultados'][0]['precio_min'])}")
+            return SimpleNamespace(
+                output=[],
+                output_text=f"Landing desde S/ {int(salida['resultados'][0]['precio_min'])}",
+            )
         previos = [m for _, m in self.convs[conversation][:-1] if isinstance(m, str)]
         return SimpleNamespace(output=[], output_text=f"{agente}|recuerda:{len(previos)}")
 
 
 @pytest.fixture()
-def api(monkeypatch):
+def api(tmp_path, monkeypatch):
+    ruta = tmp_path / "chat.db"
+    monkeypatch.setenv("CODAINI_DB_PATH", str(ruta))
+    subprocess.run([sys.executable, str(RAIZ / "scripts" / "init_db.py")], check=True, capture_output=True)
+    monkeypatch.setattr(db, "DB_PATH", ruta)
+
     fake = FakeOpenAI()
     monkeypatch.setattr(backend, "get_project", lambda: SimpleNamespace(get_openai_client=lambda: fake))
     return backend.app.test_client(), fake
 
 
-def hablar(c, agente, texto, cid=None):
-    r = c.post("/api/chat", json={"agent": agente, "message": texto, "conversation_id": cid})
+def hablar(c, agente, texto, history_id=None):
+    payload = {"agent": agente, "message": texto}
+    if history_id is not None:
+        payload["history_id"] = history_id
+    r = c.post("/api/chat", json=payload)
     return r.status_code, r.get_json()
 
 
 def test_el_agente_conserva_el_contexto(api):
     c, _ = api
-    _, a = hablar(c, "agente1", "¿Cuáles son los requisitos para solicitar vacaciones?")
-    _, b = hablar(c, "agente1", "¿Con cuántos días de anticipación?", a["conversation_id"])
+    s1, a = hablar(c, "agente1", "¿Cuáles son los requisitos para solicitar vacaciones?")
+    s2, b = hablar(c, "agente1", "¿Con cuántos días de anticipación?", a["history_id"])
+    assert s1 == 200 and s2 == 200
     assert a["reply"].endswith("recuerda:0")
-    assert b["reply"].endswith("recuerda:1")          # vio la pregunta anterior
+    assert b["reply"].endswith("recuerda:1")  # vio la pregunta anterior
+    assert b["history_id"] == a["history_id"]
     assert b["conversation_id"] == a["conversation_id"]
+
+    hist = c.get(f"/api/conversations/{a['history_id']}").get_json()
+    assert len(hist["mensajes"]) == 4
 
 
 def test_conversaciones_independientes_por_agente(api):
-    c, fake = api
+    c, _ = api
     _, a = hablar(c, "agente1", "hola")
     _, s = hablar(c, "agente2", "hola soporte")
+    assert a["history_id"] != s["history_id"]
     assert a["conversation_id"] != s["conversation_id"]
-    _, a2 = hablar(c, "agente1", "otra", a["conversation_id"])
+
+    _, a2 = hablar(c, "agente1", "otra", a["history_id"])
     assert a2["reply"].endswith("recuerda:1")
-    assert s["reply"].endswith("recuerda:0")           # el otro agente no se contaminó
+    assert s["reply"].endswith("recuerda:0")  # el otro agente no se contaminó
+
+    # Una conversación de agente1 no puede usarse con agente2
+    status, _ = hablar(c, "agente2", "cruzado", a["history_id"])
+    assert status == 403
 
 
-def test_nueva_conversacion_borra_y_olvida(api):
-    c, fake = api
+def test_nueva_conversacion_y_eliminar_historial(api):
+    c, _ = api
     _, a = hablar(c, "agente1", "hola")
-    assert c.delete(f"/api/chat/{a['conversation_id']}").status_code == 204
-    assert a["conversation_id"] in fake.borradas
-    _, b = hablar(c, "agente1", "hola otra vez")      # el front manda null tras reiniciar
+    del_resp = c.delete(f"/api/conversations/{a['history_id']}")
+    assert del_resp.status_code == 200
+    assert del_resp.get_json()["ok"] is True
+    assert c.get(f"/api/conversations/{a['history_id']}").status_code == 404
+
+    _, b = hablar(c, "agente1", "hola otra vez")  # sin history_id inicia de cero
     assert b["reply"].endswith("recuerda:0")
     assert b["conversation_id"] != a["conversation_id"]
 
 
 def test_conversacion_perdida_se_avisa_no_se_oculta(api):
-    c, _ = api
-    _, r = hablar(c, "agente1", "hola", "conv_noexiste12345")
-    assert r["context_reset"] is True and r["conversation_id"] != "conv_noexiste12345"
+    c, fake = api
+    _, a = hablar(c, "agente1", "hola")
+    fake.convs.pop(a["conversation_id"])  # simula expiración remota en Foundry
+
+    status, r = hablar(c, "agente1", "sigamos", a["history_id"])
+    assert status == 200
+    assert r["context_reset"] is True
+    assert r["conversation_id"] != a["conversation_id"]
+    assert r["history_id"] != a["history_id"]
 
 
 def test_validaciones(api):
@@ -105,20 +142,37 @@ def test_validaciones(api):
     assert hablar(c, "otro", "hola")[0] == 400
     assert hablar(c, "agente1", "   ")[0] == 400
     assert hablar(c, "agente1", "hola", "../../etc")[0] == 400
-    assert c.delete("/api/chat/malo").status_code == 400
+    assert hablar(c, "agente1", "hola", -1)[0] == 400
+    assert hablar(c, "agente1", "hola", 999999)[0] == 404
+    assert c.delete("/api/conversations/999999").status_code == 404
 
 
-def test_function_calling_usa_la_base_y_devuelve_el_dato(api, tmp_path, monkeypatch):
-    import db
-    import subprocess
-
-    ruta = tmp_path / "t.db"
-    monkeypatch.setenv("CODAINI_DB_PATH", str(ruta))
-    subprocess.run([sys.executable, str(RAIZ / "scripts" / "init_db.py")], check=True, capture_output=True)
-    monkeypatch.setattr(db, "DB_PATH", ruta)
+def test_function_calling_usa_la_base_y_devuelve_el_dato(api):
     c, fake = api
     fake.pedir_funcion = True
     status, r = hablar(c, "agente1", "¿Cuánto cuesta una landing?")
     assert status == 200
     assert r["reply"] == "Landing desde S/ 800"
     assert r["tools_used"] == ["consultar_tarifas"]
+
+
+def test_admin_verify_y_crud_protegido(api, monkeypatch):
+    c, _ = api
+    monkeypatch.setenv("DB_ADMIN_TOKEN", "secreto-test")
+
+    assert c.get("/api/admin/verify").status_code == 401
+    assert c.get("/api/admin/verify", headers={"X-Admin-Token": "malo"}).status_code == 401
+    assert c.get("/api/admin/verify", headers={"X-Admin-Token": "secreto-test"}).status_code == 200
+
+    nuevo = {
+        "codigo": "TEST_SRV",
+        "nombre": "Servicio de prueba",
+        "categoria": "software",
+        "precio_min": 100,
+        "precio_max": 200,
+        "unidad": "proyecto",
+        "plazo": "1 semana",
+    }
+    assert c.post("/api/admin/servicios", json=nuevo).status_code == 401
+    created = c.post("/api/admin/servicios", json=nuevo, headers={"X-Admin-Token": "secreto-test"})
+    assert created.status_code == 201

@@ -8,6 +8,7 @@ from pathlib import Path
 
 _BUNDLED_DB = Path(__file__).resolve().parent / "data" / "codaini.db"
 _VERCEL_TMP_DB = Path(os.getenv("TMPDIR", "/tmp")) / "codaini.db"
+_AZURE_PERSISTENT_DB = Path("/home/data/codaini.db")
 
 
 def _resolver_db_path():
@@ -16,6 +17,8 @@ def _resolver_db_path():
         return Path(env_path)
     if os.getenv("VERCEL"):
         return _VERCEL_TMP_DB
+    if os.getenv("WEBSITE_SITE_NAME"):
+        return _AZURE_PERSISTENT_DB
     return _BUNDLED_DB
 
 
@@ -23,8 +26,12 @@ DB_PATH = _resolver_db_path()
 
 
 def asegurar_db():
-    """En Vercel copia la base empaquetada a /tmp para permitir lectura y escritura."""
-    if DB_PATH == _VERCEL_TMP_DB and not DB_PATH.exists() and _BUNDLED_DB.exists():
+    """Copia la base empaquetada a la ruta escribible en Vercel o Azure App Service."""
+    if (
+        DB_PATH in (_VERCEL_TMP_DB, _AZURE_PERSISTENT_DB)
+        and not DB_PATH.exists()
+        and _BUNDLED_DB.exists()
+    ):
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(_BUNDLED_DB, DB_PATH)
 
