@@ -302,6 +302,67 @@ def eliminar_conversacion(conversacion_id):
         conn.close()
 
 
+def listar_panel():
+    """Devuelve conversaciones y mensajes recientes para el panel de base de datos."""
+    conn = _conectar()
+    try:
+        with conn:
+            conversaciones = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT
+                        c.id,
+                        c.agente,
+                        c.titulo,
+                        COUNT(m.id) AS total_mensajes,
+                        c.creada_en,
+                        c.actualizada_en
+                    FROM conversaciones c
+                    LEFT JOIN mensajes m
+                        ON m.conversacion_id = c.id
+                    GROUP BY c.id, c.agente, c.titulo, c.creada_en, c.actualizada_en
+                    ORDER BY c.actualizada_en DESC
+                    LIMIT 100
+                    """
+                ).fetchall()
+            ]
+
+            mensajes_rows = conn.execute(
+                """
+                SELECT
+                    m.id,
+                    m.conversacion_id,
+                    c.agente,
+                    m.tipo,
+                    m.contenido,
+                    m.herramientas,
+                    m.creado_en
+                FROM mensajes m
+                JOIN conversaciones c
+                    ON c.id = m.conversacion_id
+                ORDER BY m.id DESC
+                LIMIT 200
+                """
+            ).fetchall()
+
+            mensajes = []
+            for row in mensajes_rows:
+                item = dict(row)
+                try:
+                    item["herramientas"] = json.loads(item["herramientas"] or "[]")
+                except (ValueError, TypeError):
+                    item["herramientas"] = []
+                mensajes.append(item)
+
+            return {
+                "conversaciones": conversaciones,
+                "mensajes": mensajes,
+            }
+    finally:
+        conn.close()
+
+
 # En SQLite local creamos las tablas al importar; en PostgreSQL se crean bajo demanda.
 if not db.usar_postgres():
     inicializar()

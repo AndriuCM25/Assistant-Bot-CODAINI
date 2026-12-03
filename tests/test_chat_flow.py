@@ -95,6 +95,11 @@ def test_el_agente_conserva_el_contexto(api):
     hist = c.get(f"/api/conversations/{a['history_id']}").get_json()
     assert len(hist["mensajes"]) == 4
 
+    panel = c.get("/api/db").get_json()
+    assert len(panel["tablas"]["conversaciones"]) == 1
+    assert panel["tablas"]["conversaciones"][0]["total_mensajes"] == 4
+    assert len(panel["tablas"]["mensajes"]) == 4
+
 
 def test_conversaciones_independientes_por_agente(api):
     c, _ = api

@@ -346,6 +346,9 @@ def eliminar_historial(history_id):
 def base_de_datos():
     try:
         tablas = db.listar_todo()
+        panel_hist = history_db.listar_panel()
+        tablas["conversaciones"] = panel_hist["conversaciones"]
+        tablas["mensajes"] = panel_hist["mensajes"]
 
     except db.BaseNoDisponible:
         return jsonify({

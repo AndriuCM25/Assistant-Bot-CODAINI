@@ -931,7 +931,7 @@ async function send(message) {
       ? data.tools_used
       : [];
 
-    if (tools.length) {
+    if (tools.length || (DB.modal && !DB.modal.hidden)) {
       DB.load();
     }
 
@@ -1602,6 +1602,31 @@ const TABLES = {
       ["estado", "Resultado"]
     ],
     key: null
+  },
+
+  conversaciones: {
+    cols: [
+      ["id", "ID"],
+      ["agente", "Agente"],
+      ["titulo", "Título"],
+      ["total_mensajes", "Mensajes"],
+      ["creada_en", "Creada"],
+      ["actualizada_en", "Actualizada"]
+    ],
+    key: "id"
+  },
+
+  mensajes: {
+    cols: [
+      ["id", "ID"],
+      ["conversacion_id", "Conv."],
+      ["agente", "Agente"],
+      ["tipo", "Tipo"],
+      ["contenido", "Mensaje"],
+      ["herramientas", "Herramientas"],
+      ["creado_en", "Fecha"]
+    ],
+    key: "id"
   }
 };
 
@@ -2294,7 +2319,13 @@ const DB = {
       headerRow.append(el("th", null, label));
     });
 
-    if (Admin.autorizado && this.tab !== "consultas") {
+    const editableCatalog = [
+      "servicios",
+      "cursos",
+      "convocatorias"
+    ].includes(this.tab);
+
+    if (Admin.autorizado && editableCatalog) {
       headerRow.append(el("th", null, "Acciones"));
     }
 
@@ -2347,13 +2378,36 @@ const DB = {
           value = fmtDate(value);
         }
 
+        else if (column === "creada_en" || column === "actualizada_en" || column === "creado_en") {
+          value = formatHistoryDate(value);
+        }
+
+        else if (column === "agente") {
+          value = AGENTS[value]?.name || value;
+        }
+
+        else if (column === "tipo") {
+          value = value === "user" ? "Usuario" : "Asistente";
+        }
+
+        else if (column === "herramientas") {
+          value = Array.isArray(value) && value.length
+            ? value.join(", ")
+            : "—";
+        }
+
+        else if (column === "contenido") {
+          const text = String(value ?? "");
+          value = text.length > 240 ? `${text.slice(0, 240)}…` : text;
+        }
+
         else if (column.startsWith("precio")) {
           value = fmtMoney(value);
         }
 
         const cell = el(
           "td",
-          /precio|filas|cupos|horas/.test(column)
+          /precio|filas|cupos|horas|total_mensajes|conversacion_id/.test(column)
             ? "num"
             : null,
           value ?? "—"
@@ -2368,7 +2422,7 @@ const DB = {
         row.append(cell);
       });
 
-      if (Admin.autorizado && this.tab !== "consultas") {
+      if (Admin.autorizado && editableCatalog) {
         const actions = el("td", "row-actions");
 
         const edit = el(
@@ -2439,7 +2493,11 @@ const DB = {
             ? "No se encontraron registros que coincidan con tu búsqueda."
             : this.tab === "consultas"
               ? "Aún no hay consultas. Pregunta un precio o un cupo al Asistente Comercial y aparecerá aquí."
-              : "No hay registros disponibles."
+              : this.tab === "conversaciones"
+                ? "Aún no hay conversaciones registradas."
+                : this.tab === "mensajes"
+                  ? "Aún no hay mensajes registrados."
+                  : "No hay registros disponibles."
         )
       );
     } else {
