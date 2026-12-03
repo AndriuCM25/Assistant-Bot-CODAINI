@@ -18,7 +18,13 @@ _SQLITE_CONSULTAS_READY = set()
 
 def pg_dsn():
     """Devuelve la URL de PostgreSQL si está configurada (Neon / Vercel Postgres)."""
-    dsn = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
+    dsn = (
+        os.getenv("DATABASE_URL")
+        or os.getenv("POSTGRES_URL")
+        or os.getenv("STORAGE_DATABASE_URL")
+        or os.getenv("STORAGE_POSTGRES_URL")
+        or ""
+    ).strip()
     if dsn.startswith("postgres://"):
         dsn = "postgresql://" + dsn[len("postgres://"):]
     return dsn
