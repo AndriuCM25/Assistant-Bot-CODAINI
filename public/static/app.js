@@ -1056,13 +1056,14 @@ const Avatar = {
   },
 
   async start() {
-    if (this.ready) return;
+    if (this.ready && this.synth) return;
 
     if (this.starting) {
-      return this.starting;
+      await this.starting;
+      if (this.ready && this.synth) return;
     }
 
-    this.starting = (async () => {
+    const startPromise = (async () => {
       if (typeof SpeechSDK === "undefined") {
         throw new Error(
           "No se cargó el SDK de Speech. Revisa tu conexión."
@@ -1092,7 +1093,7 @@ const Avatar = {
 
       avatarConfig.backgroundColor = "#0A192FFF";
 
-      this.synth = new SpeechSDK.AvatarSynthesizer(
+      const synth = new SpeechSDK.AvatarSynthesizer(
         speechConfig,
         avatarConfig
       );
@@ -1139,9 +1140,8 @@ const Avatar = {
 
       pc.oniceconnectionstatechange = () => {
         if (
-          ["disconnected", "failed", "closed"].includes(
-            pc.iceConnectionState
-          )
+          pc === this.pc &&
+          ["failed", "closed"].includes(pc.iceConnectionState)
         ) {
           this.ready = false;
         }
@@ -1155,17 +1155,36 @@ const Avatar = {
         direction: "sendrecv"
       });
 
+      this.synth = synth;
       this.pc = pc;
 
-      await this.synth.startAvatarAsync(pc);
+      await synth.startAvatarAsync(pc);
+
+      if (!this.enabled || this.synth !== synth) {
+        try {
+          synth.close();
+        } catch (error) {
+          console.warn(error);
+        }
+        try {
+          pc.close();
+        } catch (error) {
+          console.warn(error);
+        }
+        return;
+      }
 
       this.ready = true;
     })();
 
+    this.starting = startPromise;
+
     try {
-      await this.starting;
+      await startPromise;
     } finally {
-      this.starting = null;
+      if (this.starting === startPromise) {
+        this.starting = null;
+      }
     }
   },
 
@@ -1173,16 +1192,25 @@ const Avatar = {
     if (!this.enabled || this.muted || !text) return;
 
     try {
-      if (!this.ready) {
+      if (this.starting) {
+        await this.starting;
+      }
+
+      if (!this.ready || !this.synth) {
         this.close();
         await this.start();
+      }
+
+      if (!this.enabled || this.muted || !this.ready || !this.synth) {
+        return;
       }
 
       if (this.stopBtn) {
         this.stopBtn.hidden = false;
       }
 
-      const result = await this.synth.speakTextAsync(text);
+      const synth = this.synth;
+      const result = await synth.speakTextAsync(text);
 
       if (
         result.reason === SpeechSDK.ResultReason.Canceled
@@ -1218,7 +1246,10 @@ const Avatar = {
 
     if (this.synth && this.ready) {
       try {
-        this.synth.stopSpeakingAsync();
+        this.synth.stopSpeakingAsync(
+          () => {},
+          error => console.warn(error)
+        );
       } catch (error) {
         console.warn(error);
       }
@@ -1226,25 +1257,28 @@ const Avatar = {
   },
 
   close() {
-    try {
-      if (this.synth) {
-        this.synth.close();
-      }
-    } catch (error) {
-      console.warn(error);
-    }
-
-    try {
-      if (this.pc) {
-        this.pc.close();
-      }
-    } catch (error) {
-      console.warn(error);
-    }
+    const synth = this.synth;
+    const pc = this.pc;
 
     this.synth = null;
     this.pc = null;
     this.ready = false;
+
+    try {
+      if (synth) {
+        synth.close();
+      }
+    } catch (error) {
+      console.warn(error);
+    }
+
+    try {
+      if (pc) {
+        pc.close();
+      }
+    } catch (error) {
+      console.warn(error);
+    }
 
     this.stage?.querySelectorAll("video,audio").forEach(node => {
       node.remove();
@@ -1272,13 +1306,15 @@ const Avatar = {
     try {
       await this.start();
 
+      if (!this.enabled || !this.ready || !this.synth) return;
+
       const lastMessage =
         [...history[current]]
           .reverse()
           .find(item => item.type === "bot")?.text ||
         AGENTS[current].welcome;
 
-      this.speak(speakable(lastMessage));
+      await this.speak(speakable(lastMessage));
 
     } catch (error) {
       console.error(error);
