@@ -155,6 +155,13 @@ def test_function_calling_usa_la_base_y_devuelve_el_dato(api):
     assert r["reply"] == "Landing desde S/ 800"
     assert r["tools_used"] == ["consultar_tarifas"]
 
+    db_resp = c.get("/api/db")
+    assert db_resp.status_code == 200
+    consultas = db_resp.get_json()["consultas"]
+    assert len(consultas) >= 1
+    assert consultas[0]["funcion"] == "consultar_tarifas"
+    assert consultas[0]["argumentos"] == {"texto": "landing"}
+
 
 def test_admin_verify_y_crud_protegido(api, monkeypatch):
     c, _ = api

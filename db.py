@@ -1,14 +1,31 @@
-"""Acceso de lectura y administración de la base de datos CODAINI."""
+"""Acceso de lectura y administración de la base de datos CODAINI (SQLite y PostgreSQL)."""
 
+import json
 import os
 import shutil
 import sqlite3
 import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 
 _BUNDLED_DB = Path(__file__).resolve().parent / "data" / "codaini.db"
 _VERCEL_TMP_DB = Path(os.getenv("TMPDIR", "/tmp")) / "codaini.db"
 _AZURE_PERSISTENT_DB = Path("/home/data/codaini.db")
+
+_PG_INITIALIZED_DSNS = set()
+_SQLITE_CONSULTAS_READY = set()
+
+
+def pg_dsn():
+    """Devuelve la URL de PostgreSQL si está configurada (Neon / Vercel Postgres)."""
+    dsn = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
+    if dsn.startswith("postgres://"):
+        dsn = "postgresql://" + dsn[len("postgres://"):]
+    return dsn
+
+
+def usar_postgres():
+    return bool(pg_dsn())
 
 
 def _resolver_db_path():
@@ -27,6 +44,8 @@ DB_PATH = _resolver_db_path()
 
 def asegurar_db():
     """Copia la base empaquetada a la ruta escribible en Vercel o Azure App Service."""
+    if usar_postgres():
+        return
     if (
         DB_PATH in (_VERCEL_TMP_DB, _AZURE_PERSISTENT_DB)
         and not DB_PATH.exists()
@@ -34,6 +53,7 @@ def asegurar_db():
     ):
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(_BUNDLED_DB, DB_PATH)
+
 
 CATEGORIAS = ("software", "videojuegos", "soporte", "hosting", "capacitacion")
 MAX_FILAS = 25
@@ -55,10 +75,16 @@ def _patrones(texto):
     palabras = _normalizar(texto).split()[:5]
     return [
         "%"
-        + palabra.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        + palabra.replace("!", "!!").replace("%", "!%").replace("_", "!_")
         + "%"
         for palabra in palabras
     ]
+
+
+def _norm_expr(campo):
+    if usar_postgres():
+        return f"TRANSLATE(LOWER({campo}), 'áéíóúüñàèìòù', 'aeiouunaeiou')"
+    return f"norm({campo})"
 
 
 def _filtro_texto(campos, texto, params):
@@ -69,7 +95,7 @@ def _filtro_texto(campos, texto, params):
         sql += (
             " AND ("
             + " OR ".join(
-                f"norm({campo}) LIKE ? ESCAPE '\\'" for campo in campos
+                f"{_norm_expr(campo)} LIKE ? ESCAPE '!'" for campo in campos
             )
             + ")"
         )
@@ -78,8 +104,164 @@ def _filtro_texto(campos, texto, params):
     return sql
 
 
+def _pg_sql(sql):
+    return sql.replace("?", "%s")
+
+
+def _pg_asegurar_esquema(dsn):
+    if dsn in _PG_INITIALIZED_DSNS:
+        return
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row, connect_timeout=10) as con:
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS servicios (
+                    id SERIAL PRIMARY KEY,
+                    codigo TEXT NOT NULL UNIQUE,
+                    nombre TEXT NOT NULL,
+                    categoria TEXT NOT NULL CHECK (categoria IN ('software','videojuegos','soporte','hosting','capacitacion')),
+                    precio_min DOUBLE PRECISION NOT NULL CHECK (precio_min >= 0),
+                    precio_max DOUBLE PRECISION NOT NULL CHECK (precio_max >= precio_min),
+                    unidad TEXT NOT NULL,
+                    plazo TEXT NOT NULL,
+                    vigente INTEGER NOT NULL DEFAULT 1 CHECK (vigente IN (0,1)),
+                    actualizado_en TEXT NOT NULL
+                )
+            """)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS cursos (
+                    id SERIAL PRIMARY KEY,
+                    codigo TEXT NOT NULL UNIQUE,
+                    nombre TEXT NOT NULL,
+                    horas INTEGER NOT NULL CHECK (horas > 0),
+                    duracion TEXT NOT NULL,
+                    precio_participante DOUBLE PRECISION NOT NULL CHECK (precio_participante >= 0),
+                    vigente INTEGER NOT NULL DEFAULT 1 CHECK (vigente IN (0,1))
+                )
+            """)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS convocatorias (
+                    id SERIAL PRIMARY KEY,
+                    curso_id INTEGER NOT NULL REFERENCES cursos(id),
+                    fecha_inicio TEXT NOT NULL,
+                    modalidad TEXT NOT NULL CHECK (modalidad IN ('presencial','virtual')),
+                    cupos_totales INTEGER NOT NULL CHECK (cupos_totales > 0),
+                    cupos_disponibles INTEGER NOT NULL CHECK (cupos_disponibles >= 0 AND cupos_disponibles <= cupos_totales),
+                    estado TEXT NOT NULL CHECK (estado IN ('abierta','llena','cerrada'))
+                )
+            """)
+            con.execute("""
+                CREATE INDEX IF NOT EXISTS idx_convocatorias_curso
+                    ON convocatorias(curso_id)
+            """)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS consultas_agente (
+                    id SERIAL PRIMARY KEY,
+                    hora TEXT NOT NULL,
+                    funcion TEXT NOT NULL,
+                    argumentos TEXT NOT NULL DEFAULT '{}',
+                    filas INTEGER NOT NULL DEFAULT 0,
+                    estado TEXT NOT NULL
+                )
+            """)
+
+            n_srv = con.execute("SELECT COUNT(*) AS n FROM servicios").fetchone()["n"]
+            n_cur = con.execute("SELECT COUNT(*) AS n FROM cursos").fetchone()["n"]
+
+            if n_srv == 0 and n_cur == 0 and _BUNDLED_DB.exists():
+                _pg_sembrar_desde_sqlite(con)
+
+        _PG_INITIALIZED_DSNS.add(dsn)
+
+    except Exception as error:
+        raise BaseNoDisponible(str(error)) from error
+
+
+def _pg_sembrar_desde_sqlite(pg_con):
+    src = sqlite3.connect(f"{_BUNDLED_DB.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+    src.row_factory = sqlite3.Row
+    try:
+        for row in src.execute("SELECT * FROM servicios ORDER BY id"):
+            pg_con.execute(
+                """
+                INSERT INTO servicios (
+                    id, codigo, nombre, categoria, precio_min, precio_max,
+                    unidad, plazo, vigente, actualizado_en
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (codigo) DO NOTHING
+                """,
+                (
+                    row["id"], row["codigo"], row["nombre"], row["categoria"],
+                    row["precio_min"], row["precio_max"], row["unidad"],
+                    row["plazo"], row["vigente"], row["actualizado_en"],
+                ),
+            )
+
+        for row in src.execute("SELECT * FROM cursos ORDER BY id"):
+            pg_con.execute(
+                """
+                INSERT INTO cursos (
+                    id, codigo, nombre, horas, duracion, precio_participante, vigente
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (codigo) DO NOTHING
+                """,
+                (
+                    row["id"], row["codigo"], row["nombre"], row["horas"],
+                    row["duracion"], row["precio_participante"], row["vigente"],
+                ),
+            )
+
+        for row in src.execute("SELECT * FROM convocatorias ORDER BY id"):
+            pg_con.execute(
+                """
+                INSERT INTO convocatorias (
+                    id, curso_id, fecha_inicio, modalidad,
+                    cupos_totales, cupos_disponibles, estado
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    row["id"], row["curso_id"], row["fecha_inicio"], row["modalidad"],
+                    row["cupos_totales"], row["cupos_disponibles"], row["estado"],
+                ),
+            )
+
+        for tabla in ("servicios", "cursos", "convocatorias"):
+            pg_con.execute(
+                f"SELECT setval(pg_get_serial_sequence('{tabla}', 'id'), "
+                f"COALESCE((SELECT MAX(id) FROM {tabla}), 1), true)"
+            )
+    finally:
+        src.close()
+
+
+def _pg_conectar(readonly=False):
+    dsn = pg_dsn()
+    if not dsn:
+        raise BaseNoDisponible("No hay cadena de conexión PostgreSQL")
+
+    _pg_asegurar_esquema(dsn)
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    try:
+        con = psycopg.connect(dsn, row_factory=dict_row, connect_timeout=10)
+        if readonly:
+            con.read_only = True
+        return con
+    except Exception as error:
+        raise BaseNoDisponible(str(error)) from error
+
+
 def _conectar():
-    """Conexión estrictamente de solo lectura para consultas del agente."""
+    """Conexión estrictamente de solo lectura para consultas del agente en SQLite."""
     asegurar_db()
 
     if not DB_PATH.exists():
@@ -98,6 +280,26 @@ def _conectar():
 
     except sqlite3.Error as error:
         raise BaseNoDisponible(str(error)) from error
+
+
+def _consultar_filas(sql, params=()):
+    if usar_postgres():
+        con = _pg_conectar(readonly=True)
+        try:
+            with con:
+                return [dict(fila) for fila in con.execute(_pg_sql(sql), params)]
+        except Exception as error:
+            raise BaseNoDisponible(str(error)) from error
+        finally:
+            con.close()
+
+    con = _conectar()
+    try:
+        return [dict(fila) for fila in con.execute(sql, params)]
+    except sqlite3.Error as error:
+        raise BaseNoDisponible(str(error)) from error
+    finally:
+        con.close()
 
 
 def buscar_tarifas(texto=None, categoria=None):
@@ -125,19 +327,7 @@ def buscar_tarifas(texto=None, categoria=None):
     sql += " ORDER BY categoria, precio_min LIMIT ?"
     params.append(MAX_FILAS)
 
-    con = _conectar()
-
-    try:
-        return [
-            dict(fila)
-            for fila in con.execute(sql, params)
-        ]
-
-    except sqlite3.Error as error:
-        raise BaseNoDisponible(str(error)) from error
-
-    finally:
-        con.close()
+    return _consultar_filas(sql, params)
 
 
 def buscar_cursos(texto=None):
@@ -159,16 +349,7 @@ def buscar_cursos(texto=None):
     sql += " ORDER BY c.nombre, v.fecha_inicio LIMIT ?"
     params.append(MAX_FILAS * 4)
 
-    con = _conectar()
-
-    try:
-        filas = con.execute(sql, params).fetchall()
-
-    except sqlite3.Error as error:
-        raise BaseNoDisponible(str(error)) from error
-
-    finally:
-        con.close()
+    filas = _consultar_filas(sql, params)
 
     cursos = {}
 
@@ -201,48 +382,24 @@ def buscar_cursos(texto=None):
 
 def listar_todo():
     """Devuelve los registros para el panel de base de datos."""
-    con = _conectar()
-
-    try:
-        servicios = [
-            dict(fila)
-            for fila in con.execute(
-                "SELECT * FROM servicios ORDER BY id"
-            )
-        ]
-
-        cursos = [
-            dict(fila)
-            for fila in con.execute(
-                "SELECT * FROM cursos ORDER BY id"
-            )
-        ]
-
-        convocatorias = [
-            dict(fila)
-            for fila in con.execute(
-                """
-                SELECT
-                    v.id,
-                    v.curso_id,
-                    c.nombre AS curso,
-                    v.fecha_inicio,
-                    v.modalidad,
-                    v.cupos_totales,
-                    v.cupos_disponibles,
-                    v.estado
-                FROM convocatorias v
-                JOIN cursos c ON c.id = v.curso_id
-                ORDER BY c.id, v.fecha_inicio
-                """
-            )
-        ]
-
-    except sqlite3.Error as error:
-        raise BaseNoDisponible(str(error)) from error
-
-    finally:
-        con.close()
+    servicios = _consultar_filas("SELECT * FROM servicios ORDER BY id")
+    cursos = _consultar_filas("SELECT * FROM cursos ORDER BY id")
+    convocatorias = _consultar_filas(
+        """
+        SELECT
+            v.id,
+            v.curso_id,
+            c.nombre AS curso,
+            v.fecha_inicio,
+            v.modalidad,
+            v.cupos_totales,
+            v.cupos_disponibles,
+            v.estado
+        FROM convocatorias v
+        JOIN cursos c ON c.id = v.curso_id
+        ORDER BY c.id, v.fecha_inicio
+        """
+    )
 
     return {
         "servicios": servicios,
@@ -252,13 +409,113 @@ def listar_todo():
 
 
 # ============================================================
+# BITÁCORA PERSISTENTE DE CONSULTAS DEL AGENTE
+# ============================================================
+
+def _asegurar_tabla_consultas_sqlite(con):
+    ruta = str(DB_PATH)
+    if ruta not in _SQLITE_CONSULTAS_READY:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS consultas_agente (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hora TEXT NOT NULL,
+                funcion TEXT NOT NULL,
+                argumentos TEXT NOT NULL DEFAULT '{}',
+                filas INTEGER NOT NULL DEFAULT 0,
+                estado TEXT NOT NULL
+            )
+        """)
+        _SQLITE_CONSULTAS_READY.add(ruta)
+
+
+def registrar_consulta(hora, funcion, argumentos, filas, estado):
+    """Guarda en BD la invocación a herramienta del agente (si la BD está disponible)."""
+    args_json = json.dumps(argumentos or {}, ensure_ascii=False)
+
+    if usar_postgres():
+        con = _pg_conectar()
+        try:
+            with con:
+                con.execute(
+                    """
+                    INSERT INTO consultas_agente (hora, funcion, argumentos, filas, estado)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (hora, funcion, args_json, filas, estado),
+                )
+        finally:
+            con.close()
+        return
+
+    asegurar_db()
+    if not DB_PATH.exists():
+        return
+
+    con = sqlite3.connect(DB_PATH, timeout=5)
+    try:
+        _asegurar_tabla_consultas_sqlite(con)
+        con.execute(
+            """
+            INSERT INTO consultas_agente (hora, funcion, argumentos, filas, estado)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (hora, funcion, args_json, filas, estado),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def listar_consultas(limite=50):
+    """Devuelve las últimas consultas del agente persistidas en BD, o None si no hay tabla/BD."""
+    if usar_postgres():
+        filas = _consultar_filas(
+            "SELECT hora, funcion, argumentos, filas, estado "
+            "FROM consultas_agente ORDER BY id DESC LIMIT ?",
+            (limite,),
+        )
+    else:
+        asegurar_db()
+        if not DB_PATH.exists():
+            return None
+
+        con = _conectar()
+        try:
+            existe = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='consultas_agente'"
+            ).fetchone()
+            if not existe:
+                return None
+            filas = [
+                dict(fila)
+                for fila in con.execute(
+                    "SELECT hora, funcion, argumentos, filas, estado "
+                    "FROM consultas_agente ORDER BY id DESC LIMIT ?",
+                    (limite,),
+                )
+            ]
+        finally:
+            con.close()
+
+    resultado = []
+    for fila in filas:
+        item = dict(fila)
+        try:
+            item["argumentos"] = json.loads(item.get("argumentos") or "{}")
+        except (ValueError, TypeError):
+            item["argumentos"] = {}
+        resultado.append(item)
+    return resultado
+
+
+# ============================================================
 # ADMINISTRACIÓN CRUD
 # Estas funciones se usan desde las rutas protegidas de app.py.
-# Las consultas de Foundry continúan utilizando _conectar().
+# Las consultas de Foundry continúan utilizando lectura restringida.
 # ============================================================
 
 def _conectar_admin():
-    """Conexión de escritura para operaciones administrativas."""
+    """Conexión de escritura para operaciones administrativas en SQLite."""
     asegurar_db()
 
     if not DB_PATH.exists():
@@ -276,7 +533,30 @@ def _conectar_admin():
 
 
 def _ejecutar_admin(sql, params=(), devolver_id=False):
-    """Ejecuta una operación CRUD y controla errores de SQLite."""
+    """Ejecuta una operación CRUD y controla errores de SQLite o PostgreSQL."""
+    if usar_postgres():
+        import psycopg
+
+        con = _pg_conectar()
+        try:
+            with con:
+                query = _pg_sql(sql)
+                if devolver_id:
+                    query = query.rstrip().rstrip(";") + " RETURNING id"
+                    fila = con.execute(query, params).fetchone()
+                    return fila["id"] if fila else None
+                cursor = con.execute(query, params)
+                return cursor.rowcount
+        except psycopg.IntegrityError as error:
+            raise ValueError(
+                "No se pudo guardar. Verifica que el código sea único "
+                "y que los registros relacionados existan."
+            ) from error
+        except psycopg.Error as error:
+            raise BaseNoDisponible(str(error)) from error
+        finally:
+            con.close()
+
     con = _conectar_admin()
 
     try:
@@ -300,6 +580,10 @@ def _ejecutar_admin(sql, params=(), devolver_id=False):
         con.close()
 
 
+def _ahora_sql():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
 # ---------------- SERVICIOS ----------------
 
 def crear_servicio(datos):
@@ -309,7 +593,7 @@ def crear_servicio(datos):
             codigo, nombre, categoria, precio_min, precio_max,
             unidad, plazo, vigente, actualizado_en
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             datos["codigo"],
@@ -320,6 +604,7 @@ def crear_servicio(datos):
             datos["unidad"],
             datos["plazo"],
             datos.get("vigente", 1),
+            _ahora_sql(),
         ),
         True,
     )
@@ -337,7 +622,7 @@ def actualizar_servicio(registro_id, datos):
             unidad = ?,
             plazo = ?,
             vigente = ?,
-            actualizado_en = datetime('now')
+            actualizado_en = ?
         WHERE id = ?
         """,
         (
@@ -349,6 +634,7 @@ def actualizar_servicio(registro_id, datos):
             datos["unidad"],
             datos["plazo"],
             datos.get("vigente", 1),
+            _ahora_sql(),
             registro_id,
         ),
     )

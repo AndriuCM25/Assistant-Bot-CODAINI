@@ -1,3 +1,4 @@
+"""Persistencia del historial de conversaciones en SQLite o PostgreSQL."""
 
 import json
 import sqlite3
@@ -6,13 +7,14 @@ from datetime import datetime, timezone
 import db
 
 _INITIALIZED_PATHS = set()
+_PG_HISTORY_DSNS = set()
 
 
 def _ahora():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _asegurar_tablas(conn):
+def _asegurar_tablas_sqlite(conn):
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS conversaciones (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,7 +45,47 @@ def _asegurar_tablas(conn):
     """)
 
 
+def _asegurar_tablas_pg(conn, dsn):
+    if dsn in _PG_HISTORY_DSNS:
+        return
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS conversaciones (
+            id SERIAL PRIMARY KEY,
+            agente TEXT NOT NULL,
+            foundry_conversation_id TEXT NOT NULL,
+            titulo TEXT NOT NULL DEFAULT 'Nueva conversación',
+            creada_en TEXT NOT NULL,
+            actualizada_en TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS mensajes (
+            id SERIAL PRIMARY KEY,
+            conversacion_id INTEGER NOT NULL REFERENCES conversaciones(id) ON DELETE CASCADE,
+            tipo TEXT NOT NULL CHECK(tipo IN ('user', 'bot')),
+            contenido TEXT NOT NULL,
+            herramientas TEXT NOT NULL DEFAULT '[]',
+            creado_en TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_conversaciones_agente
+            ON conversaciones(agente, actualizada_en)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_mensajes_conversacion
+            ON mensajes(conversacion_id, id)
+    """)
+    _PG_HISTORY_DSNS.add(dsn)
+
+
 def _conectar():
+    if db.usar_postgres():
+        dsn = db.pg_dsn()
+        conn = db._pg_conectar()
+        _asegurar_tablas_pg(conn, dsn)
+        return conn
+
     db.asegurar_db()
     ruta = str(db.DB_PATH)
     if not db.DB_PATH.exists():
@@ -55,65 +97,106 @@ def _conectar():
     conn.execute("PRAGMA foreign_keys = ON")
 
     if ruta not in _INITIALIZED_PATHS:
-        _asegurar_tablas(conn)
+        _asegurar_tablas_sqlite(conn)
         _INITIALIZED_PATHS.add(ruta)
 
     return conn
 
 
+def _sql(query):
+    return query.replace("?", "%s") if db.usar_postgres() else query
+
+
 def inicializar():
-    with _conectar():
-        pass
+    conn = _conectar()
+    try:
+        with conn:
+            pass
+    finally:
+        conn.close()
 
 
 def crear_conversacion(agente, foundry_id, titulo):
     ahora = _ahora()
     titulo = (titulo or "Nueva conversación").strip()[:100]
 
-    with _conectar() as conn:
-        cursor = conn.execute("""
-            INSERT INTO conversaciones (
-                agente,
-                foundry_conversation_id,
-                titulo,
-                creada_en,
-                actualizada_en
-            )
-            VALUES (?, ?, ?, ?, ?)
-        """, (agente, foundry_id, titulo, ahora, ahora))
+    conn = _conectar()
+    try:
+        with conn:
+            if db.usar_postgres():
+                row = conn.execute(
+                    """
+                    INSERT INTO conversaciones (
+                        agente,
+                        foundry_conversation_id,
+                        titulo,
+                        creada_en,
+                        actualizada_en
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (agente, foundry_id, titulo, ahora, ahora),
+                ).fetchone()
+                return row["id"]
 
-        return cursor.lastrowid
+            cursor = conn.execute(
+                """
+                INSERT INTO conversaciones (
+                    agente,
+                    foundry_conversation_id,
+                    titulo,
+                    creada_en,
+                    actualizada_en
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (agente, foundry_id, titulo, ahora, ahora),
+            )
+            return cursor.lastrowid
+    finally:
+        conn.close()
 
 
 def obtener_conversacion(conversacion_id):
-    with _conectar() as conn:
-        return conn.execute("""
-            SELECT *
-            FROM conversaciones
-            WHERE id = ?
-        """, (conversacion_id,)).fetchone()
+    conn = _conectar()
+    try:
+        with conn:
+            row = conn.execute(
+                _sql("SELECT * FROM conversaciones WHERE id = ?"),
+                (conversacion_id,),
+            ).fetchone()
+            return dict(row) if row else None
+    finally:
+        conn.close()
 
 
 def listar_conversaciones(agente):
-    with _conectar() as conn:
-        rows = conn.execute("""
-            SELECT
-                c.id,
-                c.agente,
-                c.titulo,
-                c.creada_en,
-                c.actualizada_en,
-                COUNT(m.id) AS total_mensajes
-            FROM conversaciones c
-            LEFT JOIN mensajes m
-                ON m.conversacion_id = c.id
-            WHERE c.agente = ?
-            GROUP BY c.id
-            ORDER BY c.actualizada_en DESC
-            LIMIT 100
-        """, (agente,)).fetchall()
-
-        return [dict(row) for row in rows]
+    conn = _conectar()
+    try:
+        with conn:
+            rows = conn.execute(
+                _sql("""
+                    SELECT
+                        c.id,
+                        c.agente,
+                        c.titulo,
+                        c.creada_en,
+                        c.actualizada_en,
+                        COUNT(m.id) AS total_mensajes
+                    FROM conversaciones c
+                    LEFT JOIN mensajes m
+                        ON m.conversacion_id = c.id
+                    WHERE c.agente = ?
+                    GROUP BY c.id, c.agente, c.titulo, c.creada_en, c.actualizada_en
+                    ORDER BY c.actualizada_en DESC
+                    LIMIT 100
+                """),
+                (agente,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+    finally:
+        conn.close()
 
 
 def guardar_mensaje(conversacion_id, tipo, contenido, herramientas=None):
@@ -121,91 +204,104 @@ def guardar_mensaje(conversacion_id, tipo, contenido, herramientas=None):
         raise ValueError("Tipo de mensaje no válido")
 
     ahora = _ahora()
-    herramientas_json = json.dumps(
-        herramientas or [],
-        ensure_ascii=False
-    )
+    herramientas_json = json.dumps(herramientas or [], ensure_ascii=False)
 
-    with _conectar() as conn:
-        conn.execute("""
-            INSERT INTO mensajes (
-                conversacion_id,
-                tipo,
-                contenido,
-                herramientas,
-                creado_en
+    conn = _conectar()
+    try:
+        with conn:
+            conn.execute(
+                _sql("""
+                    INSERT INTO mensajes (
+                        conversacion_id,
+                        tipo,
+                        contenido,
+                        herramientas,
+                        creado_en
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                """),
+                (conversacion_id, tipo, contenido, herramientas_json, ahora),
             )
-            VALUES (?, ?, ?, ?, ?)
-        """, (
-            conversacion_id,
-            tipo,
-            contenido,
-            herramientas_json,
-            ahora
-        ))
 
-        conn.execute("""
-            UPDATE conversaciones
-            SET actualizada_en = ?
-            WHERE id = ?
-        """, (ahora, conversacion_id))
+            conn.execute(
+                _sql("""
+                    UPDATE conversaciones
+                    SET actualizada_en = ?
+                    WHERE id = ?
+                """),
+                (ahora, conversacion_id),
+            )
+    finally:
+        conn.close()
 
 
 def recuperar_conversacion(conversacion_id):
-    with _conectar() as conn:
-        conversacion = conn.execute("""
-            SELECT
-                id,
-                agente,
-                titulo,
-                creada_en,
-                actualizada_en
-            FROM conversaciones
-            WHERE id = ?
-        """, (conversacion_id,)).fetchone()
+    conn = _conectar()
+    try:
+        with conn:
+            conversacion = conn.execute(
+                _sql("""
+                    SELECT
+                        id,
+                        agente,
+                        titulo,
+                        creada_en,
+                        actualizada_en
+                    FROM conversaciones
+                    WHERE id = ?
+                """),
+                (conversacion_id,),
+            ).fetchone()
 
-        if not conversacion:
-            return None
+            if not conversacion:
+                return None
 
-        mensajes = conn.execute("""
-            SELECT
-                id,
-                tipo,
-                contenido,
-                herramientas,
-                creado_en
-            FROM mensajes
-            WHERE conversacion_id = ?
-            ORDER BY id ASC
-        """, (conversacion_id,)).fetchall()
+            mensajes = conn.execute(
+                _sql("""
+                    SELECT
+                        id,
+                        tipo,
+                        contenido,
+                        herramientas,
+                        creado_en
+                    FROM mensajes
+                    WHERE conversacion_id = ?
+                    ORDER BY id ASC
+                """),
+                (conversacion_id,),
+            ).fetchall()
 
-        resultado = dict(conversacion)
-        resultado["mensajes"] = []
+            resultado = dict(conversacion)
+            resultado["mensajes"] = []
 
-        for mensaje in mensajes:
-            item = dict(mensaje)
+            for mensaje in mensajes:
+                item = dict(mensaje)
+                try:
+                    item["herramientas"] = json.loads(
+                        item["herramientas"] or "[]"
+                    )
+                except (ValueError, TypeError):
+                    item["herramientas"] = []
+                resultado["mensajes"].append(item)
 
-            try:
-                item["herramientas"] = json.loads(
-                    item["herramientas"] or "[]"
-                )
-            except (ValueError, TypeError):
-                item["herramientas"] = []
-
-            resultado["mensajes"].append(item)
-
-        return resultado
+            return resultado
+    finally:
+        conn.close()
 
 
 def eliminar_conversacion(conversacion_id):
-    with _conectar() as conn:
-        cursor = conn.execute("""
-            DELETE FROM conversaciones
-            WHERE id = ?
-        """, (conversacion_id,))
+    conn = _conectar()
+    try:
+        with conn:
+            cursor = conn.execute(
+                _sql("DELETE FROM conversaciones WHERE id = ?"),
+                (conversacion_id,),
+            )
+            return cursor.rowcount > 0
+    finally:
+        conn.close()
 
-        return cursor.rowcount > 0
 
-
-# Crear las tablas al importar el módulo.
-inicializar()
+# En SQLite local creamos las tablas al importar; en PostgreSQL se crean bajo demanda.
+if not db.usar_postgres():
+    inicializar()

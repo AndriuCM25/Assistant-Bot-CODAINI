@@ -69,19 +69,31 @@ _BITACORA = deque(maxlen=50)
 
 
 def bitacora():
+    try:
+        persistidas = db.listar_consultas(50)
+        if persistidas is not None:
+            return persistidas
+    except Exception:
+        pass
     return list(_BITACORA)[::-1]
 
 
 def _anotar(name, args, filas, estado):
+    hora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    limpios = {k: str(v)[:80] for k, v in (args or {}).items()}
     _BITACORA.append(
         {
-            "hora": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "hora": hora,
             "funcion": name,
-            "argumentos": {k: str(v)[:80] for k, v in (args or {}).items()},
+            "argumentos": limpios,
             "filas": filas,
             "estado": estado,
         }
     )
+    try:
+        db.registrar_consulta(hora, name, limpios, filas, estado)
+    except Exception:
+        pass
 
 
 def _texto(args, clave):
